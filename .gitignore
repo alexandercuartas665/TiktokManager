@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+data/*
+!data/.gitkeep
+app/**/__pycache__/
+tests/**/__pycache__/
+.env
+node_modules/
+uvicorn.out.log
+uvicorn.err.log
+*.log

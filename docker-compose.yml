@@ -1,0 +1,14 @@
+services:
+  redcontact-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: redcontact-business-v2-api
+    ports:
+      - "8010:8010"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+      - ./Documentacion:/app/Documentacion
+    restart: unless-stopped

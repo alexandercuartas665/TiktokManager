@@ -1,0 +1,2 @@
+"""RedContact backend package."""
+
