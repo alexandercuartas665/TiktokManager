@@ -1111,6 +1111,37 @@
                 });
                 setStatus('tiktok-business', result.success ? 'success' : 'error', result.success ? 'Respuesta enviada' : 'Error al responder');
                 appendSyncTrace(`Resultado: ${result.message}`);
+                if (Array.isArray(result?.data?.trace) && result.data.trace.length) {
+                    renderSyncTraceLines(result.data.trace);
+                } else if (result?.data && typeof result.data === 'object') {
+                    const keys = Object.keys(result.data);
+                    appendSyncTrace(`Sin traza detallada del backend. data_keys=${keys.join(',')}`);
+                }
+                const errorCode = result?.data?.code;
+                const requestId = result?.data?.request_id || result?.data?.log_id || '';
+                if (errorCode || requestId) {
+                    appendSyncTrace(
+                        `Detalles reply: ${errorCode ? `code=${errorCode}` : ''}${errorCode && requestId ? ' | ' : ''}${requestId ? `request_id=${requestId}` : ''}`
+                    );
+                }
+                const verification = result?.data?.verification;
+                if (verification && typeof verification === 'object') {
+                    appendSyncTrace(
+                        `Verificacion reply: attempted=${Boolean(verification.attempted)} | confirmed=${Boolean(verification.confirmed)}`
+                    );
+                    if (verification.provider_reply_id) {
+                        appendSyncTrace(`Reply ID API: ${verification.provider_reply_id}`);
+                    }
+                    if (verification.matched_reply_id) {
+                        appendSyncTrace(`Reply ID verificado: ${verification.matched_reply_id}`);
+                    }
+                    if (verification.matched_status) {
+                        appendSyncTrace(`Reply status verificado: ${verification.matched_status}`);
+                    }
+                    if (verification.error) {
+                        appendSyncTrace(`Error de verificacion: ${verification.error}`);
+                    }
+                }
                 await refreshInboxFromApi({ silent: true });
                 if (activeChatId === id) {
                     selectChat(id);

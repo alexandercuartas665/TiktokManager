@@ -463,6 +463,105 @@ class TikTokBusinessProvider(SocialProvider):
             data=payload,
         )
 
+    async def list_replies_for_comment(
+        self,
+        token: str,
+        *,
+        business_id: str,
+        video_id: str,
+        comment_id: str,
+        cursor: int = 0,
+        max_count: int = 20,
+    ) -> ProviderResult:
+        if not business_id:
+            return self._error("read_comment_replies", "Debes enviar business_id para listar replies.")
+        if not video_id:
+            return self._error("read_comment_replies", "Debes enviar video_id para listar replies.")
+        if not comment_id:
+            return self._error("read_comment_replies", "Debes enviar comment_id para listar replies.")
+
+        page_size = max(1, min(50, max_count))
+        params = {
+            "business_id": business_id,
+            "video_id": video_id,
+            "comment_id": comment_id,
+            "page": max(1, (max(0, cursor) // page_size) + 1),
+            "page_size": page_size,
+            "status": "ALL",
+        }
+        try:
+            response = await self._request(
+                "GET",
+                "/business/comment/reply/list/",
+                token=token,
+                params=params,
+            )
+        except httpx.HTTPError as exc:
+            return self._error("read_comment_replies", f"Error de red listando replies TikTok Business: {exc}")
+
+        payload = self._safe_json(response)
+        if response.is_success and self._is_business_success(payload):
+            data = payload.get("data", payload)
+            replies_raw = []
+            if isinstance(data, dict):
+                replies_raw = (
+                    data.get("comments")
+                    or data.get("reply_list")
+                    or data.get("list")
+                    or data.get("items")
+                    or []
+                )
+            if not isinstance(replies_raw, list):
+                replies_raw = []
+
+            replies: list[dict[str, Any]] = []
+            for raw in replies_raw:
+                if not isinstance(raw, dict):
+                    continue
+                reply_id = raw.get("comment_id") or raw.get("id") or raw.get("cid")
+                text = raw.get("text") or raw.get("comment_text") or raw.get("content") or ""
+                replies.append(
+                    {
+                        **raw,
+                        "id": str(reply_id).strip() if reply_id is not None else "",
+                        "text": text,
+                        "status": raw.get("status"),
+                        "parent_comment_id": raw.get("parent_comment_id"),
+                    }
+                )
+
+            has_more = False
+            next_cursor = cursor
+            if isinstance(data, dict):
+                has_more = bool(data.get("has_more"))
+                next_cursor = int(data.get("cursor") or data.get("next_cursor") or cursor)
+                if "page_info" in data and isinstance(data["page_info"], dict):
+                    has_more = bool(data["page_info"].get("has_next_page", has_more))
+            if not has_more:
+                has_more = len(replies) >= page_size
+            if next_cursor == cursor:
+                next_cursor = cursor + len(replies)
+
+            return self._ok(
+                "read_comment_replies",
+                f"Replies TikTok Business leidos para comment_id={comment_id}: {len(replies)}.",
+                data={
+                    "business_id": business_id,
+                    "video_id": video_id,
+                    "comment_id": comment_id,
+                    "cursor": next_cursor,
+                    "has_more": has_more,
+                    "total": len(replies),
+                },
+                items=replies,
+            )
+
+        return self._error(
+            "read_comment_replies",
+            self._extract_business_error(payload) or "No se pudieron listar replies en TikTok Business.",
+            data=payload,
+        )
+
     @staticmethod
     def _extract_business_error(payload: dict[str, Any]) -> str | None:
         code = payload.get("code")

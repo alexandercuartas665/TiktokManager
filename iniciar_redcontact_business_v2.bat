@@ -30,6 +30,9 @@ if errorlevel 1 (
 )
 
 echo Iniciando RedContact Business V2 API en %URL%
+for /f "tokens=5" %%P in ('netstat -ano ^| findstr ":%PORT%" ^| findstr "LISTENING"') do (
+    taskkill /PID %%P /F >nul 2>nul
+)
 start "RedContact Business V2 API" cmd /k "%PYTHON_EXE% -m uvicorn app.main:app --host %HOST% --port %PORT% --reload"
 
 timeout /t 2 >nul
