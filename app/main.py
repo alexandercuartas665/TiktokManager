@@ -311,6 +311,12 @@ async def api_sync_tiktok_business_videos(
 
 
 @app.get("/")
-def prototype_page() -> FileResponse:
+def prototype_page():
     prototype_path = Path(__file__).resolve().parents[1] / "Documentacion" / "prototipo.html"
-    return FileResponse(prototype_path)
+    if prototype_path.exists():
+        return FileResponse(prototype_path)
+    return {
+        "app": settings.app_name,
+        "status": "ok",
+        "ui": "Documentacion/prototipo.html no existe en esta version.",
+    }
