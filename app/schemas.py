@@ -175,6 +175,7 @@ class MessageLogResponse(BaseModel):
     delivery_status: str
     provider_code: str | None
     provider_request_id: str | None
+    debug_trace: list[str] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 

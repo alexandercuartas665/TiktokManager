@@ -1487,6 +1487,7 @@ async def reply_tiktok_business_inbox_comment(
         raw_payload={
             "provider_result": result_data,
             "verification": verification,
+            "trace": trace,
             "source_comment_id": comment_id,
             "source_video_id": video_id,
         },

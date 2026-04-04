@@ -637,6 +637,7 @@
         let tiktokVideos = [];
         let leadRows = [];
         const conversationCache = new Map();
+        const chatSendTraceCache = new Map();
         const platformColors = {
             tiktok: "#000000",
             "tiktok-business": "#111827",
@@ -874,6 +875,18 @@
             } catch (err) {
                 if (!silent) showToast(`No se pudo cargar conversación: ${err.message}`);
             }
+        }
+
+        function storeChatSendTrace(itemId, lines) {
+            if (!itemId) return;
+            const normalized = Array.isArray(lines)
+                ? lines.map(x => String(x || '').trim()).filter(Boolean)
+                : [];
+            if (!normalized.length) return;
+            const stamp = new Date().toLocaleTimeString();
+            const stamped = normalized.map(line => `[${stamp}] ${line}`);
+            const current = chatSendTraceCache.get(itemId) || [];
+            chatSendTraceCache.set(itemId, [...current, ...stamped].slice(-250));
         }
 
         function clearSyncTrace() {
@@ -2112,6 +2125,7 @@
 
             const msgContainer = document.getElementById('chat-messages-container');
             const scrapePreview = scrapeCache.get(item.id);
+            const chatSendTrace = chatSendTraceCache.get(item.id) || [];
             const messagesMarkup = conversationRows.length
                 ? conversationRows.map(row => {
                     const outbound = row.direction === 'outbound';
@@ -2120,10 +2134,26 @@
                     const statusRow = outbound
                         ? `<div class="small text-muted mt-1">Estado: ${escapeHtml(row.delivery_status || 'sent')}</div>`
                         : '';
+                    const providerMetaRow = outbound && (row.provider_code || row.provider_request_id)
+                        ? `<div class="small text-muted">Provider: ${escapeHtml(row.provider_code || 'n/a')} | request_id=${escapeHtml(row.provider_request_id || 'n/a')}</div>`
+                        : '';
+                    const rowDebugTrace = Array.isArray(row.debug_trace)
+                        ? row.debug_trace.map(x => String(x || '').trim()).filter(Boolean)
+                        : [];
+                    const rowTraceDetails = outbound
+                        ? `
+                        <details class="mt-2">
+                            <summary class="small text-primary">Traza de este envío</summary>
+                            <pre class="small text-muted mb-0 mt-1" style="white-space:pre-wrap;">${escapeHtml(rowDebugTrace.length ? rowDebugTrace.join('\n') : 'Sin traza de envío guardada.')}</pre>
+                        </details>
+                        `
+                        : '';
                     return `
                         <div class="${bubbleClass}">
                             <strong>${escapeHtml(authorLabel)}:</strong><br>${escapeHtml(row.text || '')}
                             ${statusRow}
+                            ${providerMetaRow}
+                            ${rowTraceDetails}
                         </div>
                     `;
                 }).join('')
@@ -2152,6 +2182,10 @@
                     <pre class="small text-muted mb-0 mt-1" style="white-space:pre-wrap;">${escapeHtml(scrapePreview.join('\n'))}</pre>
                 </details>
                 ` : ''}
+                <details class="mt-2" style="max-width: 85%;" ${chatSendTrace.length ? 'open' : ''}>
+                    <summary class="small text-info">Traza última acción de envío (chat)</summary>
+                    <pre class="small text-muted mb-0 mt-1" style="white-space:pre-wrap;">${escapeHtml(chatSendTrace.length ? chatSendTrace.join('\n') : 'Sin envíos registrados en esta sesión.')}</pre>
+                </details>
             `;
             msgContainer.scrollTop = msgContainer.scrollHeight;
         }
@@ -2168,13 +2202,18 @@
                     body: JSON.stringify({ message })
                 });
                 appendSyncTrace(`Envio chat: ${result.message}`);
+                const sendTraceLines = [`Resultado envío: ${result.message}`];
                 if (Array.isArray(result?.data?.trace) && result.data.trace.length) {
+                    sendTraceLines.push(...result.data.trace);
                     renderSyncTraceLines(result.data.trace);
                 }
                 if (!result.success) {
                     appendSyncTrace('El backend marco el envio como fallido.');
                     appendSyncTrace('Revisa logs/reply_errors.log para detalles tecnicos.');
+                    sendTraceLines.push('El backend marcó el envío como fallido.');
+                    sendTraceLines.push('Revisa logs/reply_errors.log para detalles técnicos.');
                 }
+                storeChatSendTrace(currentChatId, sendTraceLines);
                 await refreshInboxFromApi({ silent: true });
                 await loadConversationMessages(currentChatId, { silent: true });
                 await selectChat(currentChatId);
@@ -2182,6 +2221,11 @@
             } catch (err) {
                 appendSyncTrace(`Error envio chat: ${err.message}`);
                 appendSyncTrace('Revisa logs/reply_errors.log para detalles tecnicos.');
+                storeChatSendTrace(currentChatId, [
+                    `Error envío chat: ${err.message}`,
+                    'Revisa logs/reply_errors.log para detalles técnicos.',
+                ]);
+                await selectChat(currentChatId);
                 showToast(`No se pudo enviar: ${err.message}`);
             }
         }

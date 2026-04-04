@@ -13,6 +13,68 @@ def to_lead_response(lead: Lead) -> LeadResponse:
     return LeadResponse.model_validate(lead)
 
 
+def _parse_message_log_raw_payload(raw_payload: str | None) -> dict[str, object]:
+    if not raw_payload:
+        return {}
+    try:
+        payload = json.loads(raw_payload)
+    except ValueError:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _extract_message_debug_trace(message: MessageLog) -> list[str]:
+    payload = _parse_message_log_raw_payload(message.raw_payload)
+    trace: list[str] = []
+
+    raw_trace = payload.get("trace")
+    if isinstance(raw_trace, list):
+        for entry in raw_trace:
+            if isinstance(entry, str):
+                stripped = entry.strip()
+                if stripped:
+                    trace.append(stripped)
+
+    reason = payload.get("reason")
+    if isinstance(reason, str) and reason.strip():
+        trace.append(f"reason={reason.strip()}")
+
+    verification = payload.get("verification")
+    if isinstance(verification, dict):
+        attempted = bool(verification.get("attempted"))
+        confirmed = bool(verification.get("confirmed"))
+        trace.append(f"verification.attempted={attempted} | verification.confirmed={confirmed}")
+
+        verify_error = verification.get("error")
+        if isinstance(verify_error, str) and verify_error.strip():
+            trace.append(f"verification.error={verify_error.strip()}")
+
+    provider_result = payload.get("provider_result")
+    if isinstance(provider_result, dict):
+        code = provider_result.get("code")
+        req = provider_result.get("request_id") or provider_result.get("log_id")
+        msg = provider_result.get("message")
+        parts: list[str] = []
+        if code is not None:
+            parts.append(f"code={code}")
+        if isinstance(req, str) and req.strip():
+            parts.append(f"request_id={req.strip()}")
+        if isinstance(msg, str) and msg.strip():
+            parts.append(f"message={msg.strip()}")
+        if parts:
+            trace.append("provider_result: " + " | ".join(parts))
+
+    source_comment_id = payload.get("source_comment_id")
+    if isinstance(source_comment_id, str) and source_comment_id.strip():
+        trace.append(f"source_comment_id={source_comment_id.strip()}")
+
+    source_video_id = payload.get("source_video_id")
+    if isinstance(source_video_id, str) and source_video_id.strip():
+        trace.append(f"source_video_id={source_video_id.strip()}")
+
+    return trace[:200]
+
+
 def list_leads(db: Session, *, limit: int = 500) -> list[LeadResponse]:
     final_limit = max(1, min(2000, limit))
     rows = db.execute(select(Lead).order_by(Lead.created_at.desc(), Lead.id.desc()).limit(final_limit)).scalars().all()
@@ -62,7 +124,9 @@ def add_lead_from_inbox_item(db: Session, *, inbox_item_id: int) -> LeadResponse
 
 
 def _to_message_log_response(message: MessageLog) -> MessageLogResponse:
-    return MessageLogResponse.model_validate(message)
+    base = MessageLogResponse.model_validate(message)
+    debug_trace = _extract_message_debug_trace(message)
+    return base.model_copy(update={"debug_trace": debug_trace})
 
 
 def upsert_inbound_message_from_inbox_item(db: Session, item: InboxItem) -> MessageLog:
