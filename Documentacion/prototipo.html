@@ -309,29 +309,29 @@
                 <div class="col-md-3">
                     <div class="card p-4">
                         <div class="text-muted fw-medium mb-1">Comentarios</div>
-                        <h3 class="fw-bold mb-0">8,241</h3>
-                        <div class="mt-2"><span class="badge bg-success-subtle text-success fs-9">+15%</span></div>
+                        <h3 class="fw-bold mb-0" id="metric-total-comments">0</h3>
+                        <div class="mt-2"><span class="badge bg-success-subtle text-success fs-9" id="metric-comments-note">DB real</span></div>
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="card p-4">
                         <div class="text-muted fw-medium mb-1">Mensajes Directos</div>
-                        <h3 class="fw-bold mb-0">1,102</h3>
-                        <div class="mt-2"><span class="badge bg-primary-subtle text-primary fs-9">Estable</span></div>
+                        <h3 class="fw-bold mb-0" id="metric-total-dms">0</h3>
+                        <div class="mt-2"><span class="badge bg-primary-subtle text-primary fs-9" id="metric-dms-note">DB real</span></div>
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="card p-4">
                         <div class="text-muted fw-medium mb-1">Nuevos Leads</div>
-                        <h3 class="fw-bold mb-0">456</h3>
-                        <div class="mt-2"><span class="badge bg-warning-subtle text-warning fs-9">+22%</span></div>
+                        <h3 class="fw-bold mb-0" id="metric-total-leads">0</h3>
+                        <div class="mt-2"><span class="badge bg-warning-subtle text-warning fs-9" id="metric-leads-note">Persistente</span></div>
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="card p-4">
-                        <div class="text-muted fw-medium mb-1">Resuelto x AI</div>
-                        <h3 class="fw-bold mb-0">68%</h3>
-                        <div class="mt-2 text-muted fs-9">Ahorro de 40h/mes</div>
+                        <div class="text-muted fw-medium mb-1">Entrega Confirmada</div>
+                        <h3 class="fw-bold mb-0" id="metric-outbound-rate">0%</h3>
+                        <div class="mt-2 text-muted fs-9" id="metric-outbound-detail">0/0 mensajes</div>
                     </div>
                 </div>
             </div>
@@ -635,6 +635,8 @@
     <script>
         let interactions = [];
         let tiktokVideos = [];
+        let leadRows = [];
+        const conversationCache = new Map();
         const platformColors = {
             tiktok: "#000000",
             "tiktok-business": "#111827",
@@ -736,6 +738,8 @@
             await loadAccountsFromApi();
             await refreshInboxFromApi({ silent: true });
             await loadTikTokVideosFromApi({ silent: true });
+            await loadLeadsFromApi({ silent: true });
+            await refreshDashboardMetrics({ silent: true });
             await handleTikTokOAuthCallbackFromUrl();
         });
 
@@ -833,8 +837,42 @@
                 }
                 renderDashboard();
                 renderInboxList();
+                await refreshDashboardMetrics({ silent: true });
             } catch (err) {
                 if (!silent) showToast(`No se pudo cargar bandeja: ${err.message}`);
+            }
+        }
+
+        async function refreshDashboardMetrics({ silent = false } = {}) {
+            try {
+                const metrics = await apiRequest('/dashboard/metrics');
+                document.getElementById('metric-total-comments').innerText = String(metrics.total_comments ?? 0);
+                document.getElementById('metric-total-dms').innerText = String(metrics.total_direct_messages ?? 0);
+                document.getElementById('metric-total-leads').innerText = String(metrics.total_leads ?? 0);
+                document.getElementById('metric-outbound-rate').innerText = `${Number(metrics.outbound_confirmation_rate ?? 0).toFixed(2)}%`;
+                document.getElementById('metric-outbound-detail').innerText =
+                    `${metrics.total_outbound_confirmed ?? 0}/${metrics.total_outbound_messages ?? 0} mensajes`;
+            } catch (err) {
+                if (!silent) showToast(`No se pudieron cargar métricas: ${err.message}`);
+            }
+        }
+
+        async function loadLeadsFromApi({ silent = false } = {}) {
+            try {
+                leadRows = await apiRequest('/leads?limit=500');
+                renderLeads();
+                await refreshDashboardMetrics({ silent: true });
+            } catch (err) {
+                if (!silent) showToast(`No se pudo cargar leads: ${err.message}`);
+            }
+        }
+
+        async function loadConversationMessages(itemId, { silent = false } = {}) {
+            try {
+                const rows = await apiRequest(`/inbox/${itemId}/messages?limit=400`);
+                conversationCache.set(itemId, Array.isArray(rows) ? rows : []);
+            } catch (err) {
+                if (!silent) showToast(`No se pudo cargar conversación: ${err.message}`);
             }
         }
 
@@ -2038,13 +2076,6 @@
                                 >
                                     Scrape comentario
                                 </button>
-                                <button
-                                    class="btn btn-sm btn-outline-success py-0 px-2"
-                                    onclick="replyTikTokBusinessFromInteraction(${item.id}, event)"
-                                    ${(item.platform === 'tiktok-business' && item.type === 'comment') ? '' : 'disabled'}
-                                >
-                                    Responder
-                                </button>
                             </div>
                             <details class="mt-2" onclick="event.stopPropagation()">
                                 <summary class="small text-primary">Ver traza</summary>
@@ -2056,7 +2087,7 @@
             `).join('');
         }
 
-        function selectChat(id) {
+        async function selectChat(id) {
             activeChatId = id;
             const item = interactions.find(i => i.id === id);
             if (!item) return;
@@ -2076,9 +2107,31 @@
             `;
 
             renderInboxList();
+            await loadConversationMessages(item.id, { silent: true });
+            const conversationRows = conversationCache.get(item.id) || [];
 
             const msgContainer = document.getElementById('chat-messages-container');
             const scrapePreview = scrapeCache.get(item.id);
+            const messagesMarkup = conversationRows.length
+                ? conversationRows.map(row => {
+                    const outbound = row.direction === 'outbound';
+                    const bubbleClass = outbound ? 'chat-bubble chat-me shadow-sm' : 'chat-bubble chat-them shadow-sm';
+                    const authorLabel = outbound ? 'Tú' : (row.author_name || item.name);
+                    const statusRow = outbound
+                        ? `<div class="small text-muted mt-1">Estado: ${escapeHtml(row.delivery_status || 'sent')}</div>`
+                        : '';
+                    return `
+                        <div class="${bubbleClass}">
+                            <strong>${escapeHtml(authorLabel)}:</strong><br>${escapeHtml(row.text || '')}
+                            ${statusRow}
+                        </div>
+                    `;
+                }).join('')
+                : `
+                    <div class="chat-bubble chat-them shadow-sm">
+                        <strong>${escapeHtml(item.name)}:</strong><br>${escapeHtml(item.text || '')}
+                    </div>
+                `;
             msgContainer.innerHTML = `
                 <div class="d-flex gap-2 mb-2">
                     <button class="btn btn-sm btn-outline-primary" onclick="openVideoFromInteraction(${item.id}, event)" ${item.videoUrl ? '' : 'disabled'}>
@@ -2087,13 +2140,8 @@
                     <button class="btn btn-sm btn-outline-secondary" onclick="scrapeCommentFromInteraction(${item.id}, event)">
                         Scrape comentario
                     </button>
-                    <button class="btn btn-sm btn-outline-success" onclick="replyTikTokBusinessFromInteraction(${item.id}, event)" ${(item.platform === 'tiktok-business' && item.type === 'comment') ? '' : 'disabled'}>
-                        Responder
-                    </button>
                 </div>
-                <div class="chat-bubble chat-them shadow-sm">
-                    <strong>${item.name}:</strong><br>${item.text}
-                </div>
+                ${messagesMarkup}
                 <details class="mt-2" style="max-width: 85%;">
                     <summary class="small text-primary">Traza técnica del comentario</summary>
                     <pre class="small text-muted mb-0 mt-1" style="white-space:pre-wrap;">${escapeHtml((item.debugTrace && item.debugTrace.length) ? item.debugTrace.join('\n') : 'Sin traza disponible.')}</pre>
@@ -2104,39 +2152,61 @@
                     <pre class="small text-muted mb-0 mt-1" style="white-space:pre-wrap;">${escapeHtml(scrapePreview.join('\n'))}</pre>
                 </details>
                 ` : ''}
-                <div class="chat-bubble chat-me shadow-sm">¡Hola! ¿En qué puedo ayudarte?</div>
             `;
             msgContainer.scrollTop = msgContainer.scrollHeight;
         }
 
-        function sendMessageFromInput() {
+        async function sendMessageFromInput() {
             const input = document.getElementById('chat-input-field');
             if (!input.value.trim() || !activeChatId) return;
-
-            const container = document.getElementById('chat-messages-container');
-            const msg = document.createElement('div');
-            msg.className = "chat-bubble chat-me shadow-sm";
-            msg.innerText = input.value;
-            container.appendChild(msg);
-            
+            const message = input.value.trim();
+            const currentChatId = activeChatId;
             input.value = "";
-            container.scrollTop = container.scrollHeight;
-            showToast("Mensaje enviado");
+            try {
+                const result = await apiRequest(`/inbox/${currentChatId}/messages/send`, {
+                    method: 'POST',
+                    body: JSON.stringify({ message })
+                });
+                appendSyncTrace(`Envio chat: ${result.message}`);
+                if (Array.isArray(result?.data?.trace) && result.data.trace.length) {
+                    renderSyncTraceLines(result.data.trace);
+                }
+                if (!result.success) {
+                    appendSyncTrace('El backend marco el envio como fallido.');
+                    appendSyncTrace('Revisa logs/reply_errors.log para detalles tecnicos.');
+                }
+                await refreshInboxFromApi({ silent: true });
+                await loadConversationMessages(currentChatId, { silent: true });
+                await selectChat(currentChatId);
+                showToast(result.success ? "Mensaje enviado" : `Sin confirmar: ${result.message}`);
+            } catch (err) {
+                appendSyncTrace(`Error envio chat: ${err.message}`);
+                appendSyncTrace('Revisa logs/reply_errors.log para detalles tecnicos.');
+                showToast(`No se pudo enviar: ${err.message}`);
+            }
         }
 
         function renderLeads() {
             const tbody = document.getElementById('leads-table-list');
-            const leadsMock = [
-                { name: "Santi Flow", channel: "tiktok", status: "Calificado", val: "$1,200" },
-                { name: "Andrea Marketing", channel: "instagram", status: "Nuevo", val: "$0" }
-            ];
-            tbody.innerHTML = leadsMock.map(l => `
+            if (!leadRows.length) {
+                tbody.innerHTML = `
+                    <tr>
+                        <td colspan="5" class="text-center text-muted py-4">Sin leads registrados.</td>
+                    </tr>
+                `;
+                return;
+            }
+            tbody.innerHTML = leadRows.map(l => `
                 <tr>
-                    <td class="ps-4 fw-bold fs-7">${l.name}</td>
-                    <td><span class="platform-badge bg-${l.channel}"><i class="${getPlatformIcon(l.channel)}"></i></span></td>
-                    <td><span class="badge bg-info-subtle text-info">${l.status}</span></td>
-                    <td>${l.val}</td>
-                    <td class="text-end pe-4"><button class="btn btn-sm btn-light border"><i class="fa-solid fa-eye"></i></button></td>
+                    <td class="ps-4 fw-bold fs-7">${escapeHtml(l.author_name || 'Sin nombre')}</td>
+                    <td><span class="platform-badge bg-${l.platform}"><i class="${getPlatformIcon(l.platform)}"></i></span></td>
+                    <td><span class="badge bg-info-subtle text-info">${escapeHtml(l.status || 'new')}</span></td>
+                    <td>${escapeHtml(l.estimated_value || '$0')}</td>
+                    <td class="text-end pe-4">
+                        <button class="btn btn-sm btn-light border" onclick="showToast('Lead listo para gestión')">
+                            <i class="fa-solid fa-eye"></i>
+                        </button>
+                    </td>
                 </tr>
             `).join('');
         }
@@ -2166,11 +2236,17 @@
             document.getElementById('modal-reply-text').value = "";
         }
 
-        function addToLeadsFromChat() {
+        async function addToLeadsFromChat() {
             if (!activeChatId) return;
             const item = interactions.find(i => i.id === activeChatId);
             if (!item) return;
-            showToast(`${item.name} añadido a leads.`);
+            try {
+                const lead = await apiRequest(`/leads/from-inbox/${item.id}`, { method: 'POST' });
+                await loadLeadsFromApi({ silent: true });
+                showToast(`${lead.author_name || item.name} añadido a leads.`);
+            } catch (err) {
+                showToast(`No se pudo añadir a leads: ${err.message}`);
+            }
         }
     </script>
 </body>

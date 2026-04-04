@@ -11,7 +11,7 @@ Prototipo funcional para:
 ## Stack
 
 - Python + FastAPI
-- SQLAlchemy + SQLite
+- SQLAlchemy + SQLite/PostgreSQL
 - Frontend prototipo: `Documentacion/prototipo.html`
 - Docker / Docker Compose
 
@@ -36,6 +36,12 @@ Copy-Item .env.example .env
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8010
 ```
 
+Opcional (recomendado): inicializar DB manualmente antes de levantar.
+
+```bash
+python scripts/init_db.py
+```
+
 5. Abrir:
 
 - Prototipo: `http://localhost:8010/`
@@ -58,6 +64,32 @@ docker compose up --build
 - `SIMULATION_MODE=true`: fuerza simulador para todas las redes.
 - `TOKEN_ENCRYPTION_SECRET`: secreto para cifrar tokens en DB.
 - `DATABASE_URL=sqlite:///./data/redcontact.db`
+- `DATABASE_CONFIG_ENABLED=true`: habilita lectura de `config/database.json`.
+- `DATABASE_CONFIG_FILE=config/database.json`: archivo JSON para elegir SQLite o PostgreSQL.
+
+## Configuracion de base de datos en JSON
+
+Archivo: `config/database.json`
+
+```json
+{
+  "active": "sqlite",
+  "sqlite": { "path": "./data/redcontact_business_v2.db" },
+  "postgres": {
+    "driver": "postgresql+psycopg2",
+    "host": "localhost",
+    "port": 5432,
+    "database": "redcontact_business_v2",
+    "user": "redcontact",
+    "password": "redcontact"
+  }
+}
+```
+
+Notas:
+- Si `active=postgres`, la API se conecta a PostgreSQL.
+- Al iniciar, la app ejecuta `create_all` y deja tablas listas.
+- Si defines `DATABASE_URL` en el entorno del proceso, ese valor tiene prioridad.
 
 ## Endpoints clave
 
@@ -80,9 +112,19 @@ docker compose up --build
 - `POST /api/inbox/sync/tiktok-business`
 - `POST /api/inbox/{item_id}/reply/tiktok-business`
 - `POST /api/inbox/{item_id}/scrape-comments` (experimental)
+- `GET /api/inbox/{item_id}/messages`
+- `POST /api/inbox/{item_id}/messages/send`
 - `GET /api/videos`
 - `POST /api/videos/sync/tiktok`
 - `POST /api/videos/sync/tiktok-business`
+- `GET /api/dashboard/metrics`
+- `GET /api/leads`
+- `POST /api/leads/from-inbox/{item_id}`
+
+## Log de errores de respuesta
+
+- Archivo: `logs/reply_errors.log`
+- Se registra cuando una respuesta falla desde la bandeja (`/api/inbox/{item_id}/messages/send`), incluyendo contexto del item, detalle técnico y estado HTTP si aplica.
 
 ## Notas de capacidades por red (modo real)
 

@@ -1,4 +1,21 @@
 services:
+  redcontact-db:
+    image: postgres:16
+    container_name: redcontact-business-v2-db
+    environment:
+      POSTGRES_DB: redcontact_business_v2
+      POSTGRES_USER: redcontact
+      POSTGRES_PASSWORD: redcontact
+    ports:
+      - "5432:5432"
+    volumes:
+      - redcontact_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U redcontact -d redcontact_business_v2"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   redcontact-api:
     build:
       context: .
@@ -10,5 +27,12 @@ services:
       - .env
     volumes:
       - ./data:/app/data
+      - ./config:/app/config
       - ./Documentacion:/app/Documentacion
+    depends_on:
+      redcontact-db:
+        condition: service_healthy
     restart: unless-stopped
+
+volumes:
+  redcontact_pgdata:

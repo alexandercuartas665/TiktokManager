@@ -1,7 +1,9 @@
 import asyncio
 import json
+import logging
 import re
 from datetime import datetime, timezone
+from pathlib import Path
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -15,6 +17,7 @@ from app.providers.tiktok import TikTokProvider
 from app.providers.tiktok_business import TikTokBusinessProvider
 from app.schemas import (
     InboxItemResponse,
+    InboxSendMessageRequest,
     InboxScrapeRequest,
     PlatformEnum,
     ProviderResult,
@@ -24,6 +27,37 @@ from app.schemas import (
 )
 from app.security import decrypt_token
 from app.services.account_service import auto_refresh_tiktok_business_access_token, get_account_or_404
+from app.services.crm_service import (
+    persist_failed_outbound_message_for_unsupported_platform,
+    persist_outbound_message,
+    upsert_inbound_message_from_inbox_item,
+)
+
+
+_reply_error_logger = logging.getLogger("redcontact.reply_errors")
+if not _reply_error_logger.handlers:
+    logs_dir = Path("logs")
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    file_handler = logging.FileHandler(logs_dir / "reply_errors.log", encoding="utf-8")
+    file_handler.setFormatter(
+        logging.Formatter("%(asctime)s | %(levelname)s | %(name)s | %(message)s")
+    )
+    _reply_error_logger.addHandler(file_handler)
+    _reply_error_logger.setLevel(logging.INFO)
+    _reply_error_logger.propagate = False
+
+
+def _log_reply_error(event: str, **context: object) -> None:
+    safe_context: dict[str, object] = {}
+    for key, value in context.items():
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            safe_context[key] = value
+        else:
+            try:
+                safe_context[key] = json.dumps(value, ensure_ascii=False)
+            except Exception:
+                safe_context[key] = str(value)
+    _reply_error_logger.error("%s | %s", event, json.dumps(safe_context, ensure_ascii=False))
 
 
 def _decrypt_optional(value: str | None) -> str | None:
@@ -281,6 +315,7 @@ def _upsert_inbox_comment(
         existing.source_created_at = source_created_at
         existing.raw_payload = payload_raw
         existing.updated_at = now
+        upsert_inbound_message_from_inbox_item(db, existing)
         return False, existing
 
     row = InboxItem(
@@ -299,6 +334,7 @@ def _upsert_inbox_comment(
         updated_at=now,
     )
     db.add(row)
+    upsert_inbound_message_from_inbox_item(db, row)
     return True, row
 
 
@@ -1221,13 +1257,29 @@ async def reply_tiktok_business_inbox_comment(
     settings = get_settings()
     if settings.simulation_mode:
         now = datetime.now(timezone.utc)
+        simulated_reply_id = f"sim-reply-{uuid4().hex[:12]}"
         raw_payload["last_reply"] = {
             "at": now.isoformat(),
             "text": payload.message,
             "video_id": video_id,
             "comment_id": comment_id,
-            "result": {"simulated": True},
+            "result": {"simulated": True, "comment_id": simulated_reply_id},
         }
+        persist_outbound_message(
+            db,
+            inbox_item_id=item.id,
+            platform=item.platform,
+            item_type=item.item_type,
+            thread_id=item.thread_id,
+            author_id=item.author_id,
+            author_name=item.author_name,
+            text=payload.message.strip(),
+            delivery_status="confirmed",
+            external_id=simulated_reply_id,
+            provider_code="SIMULATED",
+            provider_request_id=f"sim-{uuid4().hex[:12]}",
+            raw_payload={"simulated": True},
+        )
         item.raw_payload = json.dumps(raw_payload, ensure_ascii=False)
         item.updated_at = now
         db.commit()
@@ -1243,6 +1295,7 @@ async def reply_tiktok_business_inbox_comment(
                 "video_id": video_id,
                 "comment_id": comment_id,
                 "business_id": business_id,
+                "verification": {"attempted": True, "confirmed": True, "simulated": True},
                 "trace": trace,
             },
         )
@@ -1274,6 +1327,16 @@ async def reply_tiktok_business_inbox_comment(
     trace.append(f"Resultado provider.reply_comment: success={result.success}.")
     if not result.success:
         trace.append(f"Detalle provider: {result.message}")
+        _log_reply_error(
+            "reply_provider_failed",
+            inbox_item_id=item.id,
+            platform=item.platform,
+            comment_id=comment_id,
+            video_id=video_id,
+            business_id=business_id,
+            provider_message=result.message,
+            provider_data=result.data if isinstance(result.data, dict) else {"raw": result.data},
+        )
     else:
         trace.append("TikTok Business confirmo envio de respuesta.")
 
@@ -1395,6 +1458,40 @@ async def reply_tiktok_business_inbox_comment(
                     "Verificacion parcial: TikTok acepto el reply, pero no aparece en reply/list todavia."
                 )
 
+    result_data = result.data if isinstance(result.data, dict) else {"raw": result.data}
+    provider_nested_data = result_data.get("data") if isinstance(result_data.get("data"), dict) else {}
+    provider_reply_external_id = str(provider_nested_data.get("comment_id") or "").strip() or None
+    provider_code = str(result_data.get("code")) if result_data.get("code") is not None else None
+    provider_request_id = None
+    request_candidate = result_data.get("request_id") or result_data.get("log_id")
+    if isinstance(request_candidate, str) and request_candidate.strip():
+        provider_request_id = request_candidate.strip()
+
+    delivery_status = "failed"
+    if result.success:
+        delivery_status = "confirmed" if bool(verification.get("confirmed")) else "sent"
+
+    persist_outbound_message(
+        db,
+        inbox_item_id=item.id,
+        platform=item.platform,
+        item_type=item.item_type,
+        thread_id=item.thread_id,
+        author_id=item.author_id,
+        author_name=item.author_name,
+        text=payload.message.strip(),
+        delivery_status=delivery_status,
+        external_id=provider_reply_external_id,
+        provider_code=provider_code,
+        provider_request_id=provider_request_id,
+        raw_payload={
+            "provider_result": result_data,
+            "verification": verification,
+            "source_comment_id": comment_id,
+            "source_video_id": video_id,
+        },
+    )
+
     now = datetime.now(timezone.utc)
     if result.success:
         raw_payload["last_reply"] = {
@@ -1409,8 +1506,10 @@ async def reply_tiktok_business_inbox_comment(
         item.updated_at = now
         db.commit()
         trace.append("Reply guardado en raw_payload del inbox item.")
+    else:
+        db.commit()
+        trace.append("Reply fallido registrado en historial de mensajes.")
 
-    result_data = result.data if isinstance(result.data, dict) else {"raw": result.data}
     final_message = result.message
     if result.success and verification.get("attempted") and not verification.get("confirmed"):
         final_message = f"{result.message} Envio aceptado por API, pero aun no confirmado en reply/list."
@@ -1429,4 +1528,125 @@ async def reply_tiktok_business_inbox_comment(
             "trace": trace,
         },
         items=result.items,
+    )
+
+
+async def send_message_from_inbox_item(
+    db: Session,
+    *,
+    item_id: int,
+    payload: InboxSendMessageRequest,
+) -> ProviderResult:
+    item = db.get(InboxItem, item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail=f"No existe inbox_item={item_id}.")
+
+    platform = item.platform
+    if platform == PlatformEnum.tiktok_business.value and item.item_type == "comment":
+        try:
+            result = await reply_tiktok_business_inbox_comment(
+                db,
+                item_id=item_id,
+                payload=TikTokBusinessReplyRequest(message=payload.message),
+            )
+            if not result.success:
+                _log_reply_error(
+                    "reply_failed_from_chat_send",
+                    inbox_item_id=item.id,
+                    platform=item.platform,
+                    item_type=item.item_type,
+                    message=result.message,
+                    data=result.data,
+                )
+            return result
+        except HTTPException as exc:
+            detail = str(exc.detail)
+            failed = persist_failed_outbound_message_for_unsupported_platform(
+                db,
+                item=item,
+                text=payload.message.strip(),
+                reason=f"HTTPException al enviar reply: {detail}",
+            )
+            _log_reply_error(
+                "reply_http_exception",
+                inbox_item_id=item.id,
+                platform=item.platform,
+                item_type=item.item_type,
+                http_status=exc.status_code,
+                detail=detail,
+                input_text=payload.message.strip(),
+            )
+            return ProviderResult(
+                success=False,
+                platform=PlatformEnum(platform),
+                action="write_comment",
+                message=f"No se pudo enviar respuesta: {detail}",
+                data={
+                    "inbox_item_id": item_id,
+                    "delivery_status": failed.delivery_status,
+                    "trace": [
+                        "send_message_from_inbox_item capturo HTTPException.",
+                        f"status_code={exc.status_code}",
+                        f"detail={detail}",
+                        "Error registrado en logs/reply_errors.log.",
+                    ],
+                },
+            )
+        except Exception as exc:
+            failed = persist_failed_outbound_message_for_unsupported_platform(
+                db,
+                item=item,
+                text=payload.message.strip(),
+                reason=f"Exception al enviar reply: {exc}",
+            )
+            _log_reply_error(
+                "reply_unhandled_exception",
+                inbox_item_id=item.id,
+                platform=item.platform,
+                item_type=item.item_type,
+                error=str(exc),
+                input_text=payload.message.strip(),
+            )
+            return ProviderResult(
+                success=False,
+                platform=PlatformEnum(platform),
+                action="write_comment",
+                message=f"No se pudo enviar respuesta: {exc}",
+                data={
+                    "inbox_item_id": item_id,
+                    "delivery_status": failed.delivery_status,
+                    "trace": [
+                        "send_message_from_inbox_item capturo exception inesperada.",
+                        f"error={exc}",
+                        "Error registrado en logs/reply_errors.log.",
+                    ],
+                },
+            )
+
+    failed = persist_failed_outbound_message_for_unsupported_platform(
+        db,
+        item=item,
+        text=payload.message.strip(),
+        reason="Plataforma/tipo no soporta envio desde esta vista.",
+    )
+    _log_reply_error(
+        "reply_unsupported_platform_or_type",
+        inbox_item_id=item.id,
+        platform=item.platform,
+        item_type=item.item_type,
+        reason="Plataforma/tipo no soporta envio desde esta vista.",
+    )
+    return ProviderResult(
+        success=False,
+        platform=PlatformEnum(platform),
+        action="write_comment",
+        message="Envio no soportado para esta plataforma o tipo de item.",
+        data={
+            "inbox_item_id": item_id,
+            "delivery_status": failed.delivery_status,
+            "trace": [
+                "No se envio mensaje porque la plataforma/tipo no esta soportada.",
+                "Error registrado en logs/reply_errors.log.",
+            ],
+        },
     )

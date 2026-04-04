@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     app_name: str = "RedContact Social Account Manager"
     environment: Literal["dev", "test", "prod"] = "dev"
     database_url: str = Field(default="sqlite:///./data/redcontact.db")
+    database_config_enabled: bool = True
+    database_config_file: str = "config/database.json"
     token_encryption_secret: str = "change-this-secret-before-prod"
     request_timeout_seconds: int = 20
     simulation_mode: bool = False

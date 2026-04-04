@@ -29,6 +29,14 @@ if errorlevel 1 (
     exit /b 1
 )
 
+echo Inicializando base de datos...
+%PYTHON_EXE% scripts\init_db.py
+if errorlevel 1 (
+    echo Fallo inicializando la base de datos.
+    pause
+    exit /b 1
+)
+
 echo Iniciando RedContact Business V2 API en %URL%
 for /f "tokens=5" %%P in ('netstat -ano ^| findstr ":%PORT%" ^| findstr "LISTENING"') do (
     taskkill /PID %%P /F >nul 2>nul

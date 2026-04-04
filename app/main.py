@@ -12,8 +12,12 @@ from app.schemas import (
     AccountResponse,
     AccountUpsertRequest,
     ActionRequest,
+    DashboardMetricsResponse,
     InboxItemResponse,
+    InboxSendMessageRequest,
     InboxScrapeRequest,
+    LeadResponse,
+    MessageLogResponse,
     PlatformEnum,
     ProviderResult,
     TikTokBusinessAuthUrlRequest,
@@ -31,6 +35,8 @@ from app.schemas import (
     TikTokVideoSyncRequest,
     VideoItemResponse,
 )
+from app.services.crm_service import add_lead_from_inbox_item, list_leads, list_message_logs_for_inbox_item
+from app.services.dashboard_service import get_dashboard_metrics
 from app.services.account_service import (
     build_tiktok_business_auth_url,
     build_tiktok_auth_url,
@@ -47,6 +53,7 @@ from app.services.account_service import (
 from app.services.inbox_service import (
     list_inbox_items,
     reply_tiktok_business_inbox_comment,
+    send_message_from_inbox_item,
     scrape_tiktok_comments_from_inbox_item,
     sync_tiktok_business_comments_to_inbox,
     sync_tiktok_comments_to_inbox,
@@ -81,6 +88,11 @@ def health() -> dict[str, str | bool]:
         "simulation_mode": settings.simulation_mode,
         "status": "ok",
     }
+
+
+@app.get("/api/dashboard/metrics", response_model=DashboardMetricsResponse)
+def api_dashboard_metrics(db: Session = Depends(get_session)) -> DashboardMetricsResponse:
+    return get_dashboard_metrics(db)
 
 
 @app.get("/api/accounts", response_model=list[AccountResponse])
@@ -237,6 +249,40 @@ async def api_reply_tiktok_business_comment(
     db: Session = Depends(get_session),
 ) -> ProviderResult:
     return await reply_tiktok_business_inbox_comment(db, item_id=item_id, payload=payload)
+
+
+@app.get("/api/inbox/{item_id}/messages", response_model=list[MessageLogResponse])
+def api_list_inbox_messages(
+    item_id: int,
+    limit: int = Query(default=300, ge=1, le=2000),
+    db: Session = Depends(get_session),
+) -> list[MessageLogResponse]:
+    return list_message_logs_for_inbox_item(db, inbox_item_id=item_id, limit=limit)
+
+
+@app.post("/api/inbox/{item_id}/messages/send", response_model=ProviderResult)
+async def api_send_message_from_inbox(
+    item_id: int,
+    payload: InboxSendMessageRequest,
+    db: Session = Depends(get_session),
+) -> ProviderResult:
+    return await send_message_from_inbox_item(db, item_id=item_id, payload=payload)
+
+
+@app.get("/api/leads", response_model=list[LeadResponse])
+def api_list_leads(
+    limit: int = Query(default=500, ge=1, le=2000),
+    db: Session = Depends(get_session),
+) -> list[LeadResponse]:
+    return list_leads(db, limit=limit)
+
+
+@app.post("/api/leads/from-inbox/{item_id}", response_model=LeadResponse)
+def api_add_lead_from_inbox(
+    item_id: int,
+    db: Session = Depends(get_session),
+) -> LeadResponse:
+    return add_lead_from_inbox_item(db, inbox_item_id=item_id)
 
 
 @app.get("/api/videos", response_model=list[VideoItemResponse])

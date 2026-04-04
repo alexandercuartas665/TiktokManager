@@ -1,0 +1,14 @@
+{
+  "active": "sqlite",
+  "sqlite": {
+    "path": "./data/redcontact_business_v2.db"
+  },
+  "postgres": {
+    "driver": "postgresql+psycopg2",
+    "host": "localhost",
+    "port": 5432,
+    "database": "redcontact_business_v2",
+    "user": "redcontact",
+    "password": "redcontact"
+  }
+}

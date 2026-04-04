@@ -167,6 +167,33 @@ def test_api_account_flow() -> None:
         assert reply_biz.status_code == 200
         assert reply_biz.json()["success"] is True
 
+        send_from_chat = client.post(
+            f"/api/inbox/{biz_item_id}/messages/send",
+            json={"message": "Mensaje enviado desde bandeja"},
+        )
+        assert send_from_chat.status_code == 200
+        assert send_from_chat.json()["action"] == "write_comment"
+
+        message_history = client.get(f"/api/inbox/{biz_item_id}/messages?limit=20")
+        assert message_history.status_code == 200
+        assert any(row["direction"] == "inbound" for row in message_history.json())
+        assert any(row["direction"] == "outbound" for row in message_history.json())
+
+        create_lead = client.post(f"/api/leads/from-inbox/{biz_item_id}")
+        assert create_lead.status_code == 200
+        assert create_lead.json()["source_inbox_item_id"] == biz_item_id
+
+        leads = client.get("/api/leads?limit=20")
+        assert leads.status_code == 200
+        assert len(leads.json()) >= 1
+
+        metrics = client.get("/api/dashboard/metrics")
+        assert metrics.status_code == 200
+        metrics_payload = metrics.json()
+        assert metrics_payload["total_comments"] >= 1
+        assert metrics_payload["total_leads"] >= 1
+        assert metrics_payload["total_outbound_messages"] >= 1
+
         accounts = client.get("/api/accounts")
         assert accounts.status_code == 200
         tiktok_account = next(item for item in accounts.json() if item["platform"] == "tiktok")

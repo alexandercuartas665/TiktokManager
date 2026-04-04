@@ -67,6 +67,15 @@ class ProviderResult(BaseModel):
     items: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class DashboardMetricsResponse(BaseModel):
+    total_comments: int
+    total_direct_messages: int
+    total_leads: int
+    total_outbound_messages: int
+    total_outbound_confirmed: int
+    outbound_confirmation_rate: float
+
+
 class TikTokAuthUrlRequest(BaseModel):
     client_key: str | None = Field(default=None, max_length=255)
     client_secret: str | None = Field(default=None, min_length=8, max_length=255)
@@ -152,6 +161,30 @@ class InboxItemResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class MessageLogResponse(BaseModel):
+    id: int
+    inbox_item_id: int | None
+    platform: PlatformEnum
+    direction: str
+    item_type: str
+    external_id: str | None
+    thread_id: str | None
+    author_id: str | None
+    author_name: str | None
+    text: str
+    delivery_status: str
+    provider_code: str | None
+    provider_request_id: str | None
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class InboxSendMessageRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+
+
 class TikTokInboxSyncRequest(BaseModel):
     max_videos: int = Field(default=20, ge=1, le=100)
     comments_per_video: int = Field(default=20, ge=1, le=100)
@@ -181,6 +214,23 @@ class VideoItemResponse(BaseModel):
     like_count: int
     view_count: int
     synced_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class LeadResponse(BaseModel):
+    id: int
+    platform: PlatformEnum
+    source_inbox_item_id: int | None
+    source_external_id: str
+    source_thread_id: str | None
+    author_id: str | None
+    author_name: str | None
+    status: str
+    estimated_value: str | None
+    notes: str | None
+    created_at: datetime
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
