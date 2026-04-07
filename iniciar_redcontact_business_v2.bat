@@ -39,11 +39,11 @@ if errorlevel 1 (
 
 echo Iniciando RedContact Business V2 API en %URL%
 for /f "tokens=5" %%P in ('netstat -ano ^| findstr ":%PORT%" ^| findstr "LISTENING"') do (
-    taskkill /PID %%P /F >nul 2>nul
+    taskkill /PID %%P /T /F >nul 2>nul
 )
-start "RedContact Business V2 API" cmd /k "%PYTHON_EXE% -m uvicorn app.main:app --host %HOST% --port %PORT% --reload"
+start "RedContact Business V2 API" cmd /k "%PYTHON_EXE% -m uvicorn app.main:app --host %HOST% --port %PORT%"
 
-timeout /t 2 >nul
+timeout /t 3 >nul
 start "" "%URL%"
 
 echo Listo. Si el navegador abre antes de que cargue la API, recarga la pagina.
